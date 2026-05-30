@@ -34,6 +34,9 @@ public class User {
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 
+    @OneToOne(mappedBy = "user", cascade = CascadeType.ALL, orphanRemoval = true)
+    private CandidateProfile candidateProfile;
+
     @PrePersist
     public void prePersist() {
         createdAt = LocalDateTime.now();

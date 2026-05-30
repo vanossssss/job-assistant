@@ -472,10 +472,6 @@ public class HhJobSearchProvider implements JobSearchProvider {
             return WorkFormat.OFFICE;
         }
 
-        if (lower.contains("гибкий график")) {
-            return WorkFormat.FLEXIBLE;
-        }
-
         return WorkFormat.UNKNOWN;
     }
 

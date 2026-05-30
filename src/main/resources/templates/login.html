@@ -56,7 +56,6 @@
             line-height: 1.5;
         }
 
-        /* Блок с ошибкой */
         .error-banner {
             background: #FEF2F2;
             border: 1px solid #FECACA;
@@ -74,7 +73,6 @@
             color: #DC2626;
         }
 
-        /* Кнопка Google */
         .google-btn {
             display: flex;
             align-items: center;
@@ -158,21 +156,17 @@
 <body>
 
 <div class="login-card">
-
     <div class="logo">💼</div>
 
     <h1>Job Assistant</h1>
     <p class="subtitle">Твой персональный помощник<br>в поиске работы</p>
 
-    <!-- Блок ошибки — показывается только при /login?error -->
     <div class="error-banner" th:if="${param.error}">
         <span>⚠️</span>
         <span>Не удалось войти через Google. Попробуй ещё раз.</span>
     </div>
 
-    <!-- Кнопка входа через Google -->
     <a href="/oauth2/authorization/google" class="google-btn">
-        <!-- SVG иконка Google -->
         <svg class="google-icon" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
             <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
@@ -186,27 +180,26 @@
 
     <div class="features">
         <div class="feature-item">
-            <span class="feature-icon">📋</span>
-            <span>Отслеживай статусы всех вакансий</span>
-        </div>
-        <div class="feature-item">
-            <span class="feature-icon">🗓</span>
-            <span>Планируй собеседования в календаре</span>
+            <span class="feature-icon">👤</span>
+            <span>Создавай профиль соискателя для оценки вакансий</span>
         </div>
         <div class="feature-item">
             <span class="feature-icon">📊</span>
-            <span>Анализируй конверсию по этапам</span>
+            <span>Сравнивай вакансии с навыками и ожиданиями</span>
         </div>
         <div class="feature-item">
-            <span class="feature-icon">💬</span>
-            <span>Собирай фидбек после каждого этапа</span>
+            <span class="feature-icon">📋</span>
+            <span>Отслеживай статусы всех откликов</span>
+        </div>
+        <div class="feature-item">
+            <span class="feature-icon">🗓</span>
+            <span>Планируй собеседования и дальнейшие действия</span>
         </div>
     </div>
 
     <p class="footer-text">
         Входя в систему, вы соглашаетесь с условиями использования
     </p>
-
 </div>
 
 </body>
