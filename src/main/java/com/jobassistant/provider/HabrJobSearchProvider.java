@@ -358,10 +358,6 @@ public class HabrJobSearchProvider implements JobSearchProvider {
             return WorkFormat.OFFICE;
         }
 
-        if (lower.contains("гибкий")) {
-            return WorkFormat.FLEXIBLE;
-        }
-
         return WorkFormat.UNKNOWN;
     }
 

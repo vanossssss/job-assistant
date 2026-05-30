@@ -147,6 +147,13 @@
         .page-subtitle {
             font-size: 15px;
             color: #6B7280;
+            line-height: 1.5;
+        }
+
+        .page-subtitle a {
+            color: #4F46E5;
+            font-weight: 600;
+            text-decoration: none;
         }
 
         .search-panel {
@@ -274,11 +281,44 @@
             color: #4F46E5;
         }
 
+        .card-side {
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 6px;
+            min-width: 180px;
+        }
+
         .vacancy-salary {
             font-size: 15px;
             font-weight: 700;
             color: #059669;
             white-space: nowrap;
+        }
+
+        .match-score {
+            padding: 5px 10px;
+            border-radius: 999px;
+            background: #EEF2FF;
+            color: #4F46E5;
+            font-size: 13px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        .match-score.good {
+            background: #D1FAE5;
+            color: #065F46;
+        }
+
+        .match-score.medium {
+            background: #FEF3C7;
+            color: #92400E;
+        }
+
+        .match-score.low {
+            background: #FEE2E2;
+            color: #991B1B;
         }
 
         .card-meta {
@@ -350,6 +390,22 @@
             border-radius: 999px;
         }
 
+        .match-factors {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin-bottom: 14px;
+        }
+
+        .factor {
+            font-size: 12px;
+            padding: 4px 9px;
+            background: #F8FAFC;
+            color: #475569;
+            border: 1px solid #E2E8F0;
+            border-radius: 999px;
+        }
+
         .card-actions {
             display: flex;
             gap: 8px;
@@ -396,6 +452,12 @@
             margin-top: 6px;
         }
 
+        .empty-text a {
+            color: #4F46E5;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
         .error-banner {
             background: #FEF2F2;
             border: 1px solid #FECACA;
@@ -432,6 +494,11 @@
                 flex-direction: column;
             }
 
+            .card-side {
+                align-items: flex-start;
+                min-width: auto;
+            }
+
             .vacancy-salary {
                 white-space: normal;
             }
@@ -446,7 +513,8 @@
     <div class="page-header">
         <h1 class="page-title">🔍 Поиск вакансий</h1>
         <p class="page-subtitle">
-            Вакансии собираются из подключённых источников и приводятся к единому формату.
+            Вакансии сортируются по совпадению с твоим профилем.
+            <a href="/profile">Настроить профиль</a>
         </p>
     </div>
 
@@ -470,7 +538,7 @@
     </div>
 
     <div class="error-banner" id="errorBanner">
-        ⚠️ Не удалось получить вакансии. Попробуй ещё раз.
+        <span id="errorText">⚠️ Не удалось получить вакансии. Попробуй ещё раз.</span>
     </div>
 
     <div class="spinner" id="spinner"></div>
@@ -486,7 +554,10 @@
     <div class="empty" id="defaultState">
         <div class="empty-emoji">🔎</div>
         <div class="empty-title">Введи запрос и нажми «Найти»</div>
-        <div class="empty-text">Например: Java Developer, Backend, Spring Boot</div>
+        <div class="empty-text">
+            Например: Java Developer, Backend, Spring Boot.
+            Перед поиском желательно <a href="/profile">заполнить профиль</a>.
+        </div>
     </div>
 
     <div class="empty" id="emptyState" style="display:none;">
@@ -529,7 +600,13 @@
             const response = await fetch(`/api/search?${params.toString()}`);
 
             if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
+                if (response.status === 400) {
+                    showError('⚠️ Сначала заполните профиль соискателя. Перейдите в раздел «Профиль».');
+                } else {
+                    showError('⚠️ Не удалось получить вакансии. Попробуй ещё раз.');
+                }
+
+                return;
             }
 
             const data = await response.json();
@@ -550,9 +627,9 @@
 
         } catch (error) {
             console.error(error);
-            hide('spinner');
-            show('errorBanner');
+            showError('⚠️ Не удалось получить вакансии. Попробуй ещё раз.');
         } finally {
+            hide('spinner');
             searchButton.disabled = false;
             searchButton.textContent = 'Найти';
         }
@@ -574,7 +651,10 @@
         return items;
     }
 
-    function renderCard(v) {
+    function renderCard(item) {
+        const v = item.vacancy || item;
+        const match = item.match || null;
+
         const title = esc(v.position || 'Без названия');
         const company = esc(v.companyName || 'Не указана');
         const source = esc(v.source || 'Источник');
@@ -583,6 +663,8 @@
         const workFormatBadge = renderWorkFormatBadge(v.workFormat, v.remote);
         const skills = renderSkills(v.skills);
         const description = getPreviewText(v);
+        const matchBadge = renderMatchBadge(match);
+        const factors = renderMatchFactors(match);
 
         return `
             <article class="vacancy-card">
@@ -594,7 +676,10 @@
                         ${title}
                     </a>
 
-                    ${salary ? `<span class="vacancy-salary">${salary}</span>` : ''}
+                    <div class="card-side">
+                        ${salary ? `<span class="vacancy-salary">${salary}</span>` : ''}
+                        ${matchBadge}
+                    </div>
                 </div>
 
                 <div class="card-meta">
@@ -611,6 +696,8 @@
 
                 ${skills}
 
+                ${factors}
+
                 <div class="card-actions">
                     <a href="${url}"
                        target="_blank"
@@ -621,6 +708,42 @@
                 </div>
             </article>
         `;
+    }
+
+    function renderMatchBadge(match) {
+        if (!match) {
+            return '';
+        }
+
+        const score = Math.round(Number(match.score || 0));
+        const category = esc(match.category || 'Без категории');
+
+        let cls = 'low';
+
+        if (score >= 80) {
+            cls = 'good';
+        } else if (score >= 60) {
+            cls = 'medium';
+        }
+
+        return `<span class="match-score ${cls}">${score}% · ${category}</span>`;
+    }
+
+    function renderMatchFactors(match) {
+        if (!match || !Array.isArray(match.factors) || match.factors.length === 0) {
+            return '';
+        }
+
+        const factors = match.factors
+            .slice(0, 4)
+            .map(factor => {
+                const name = esc(factor.name || '');
+                const score = Math.round(Number(factor.score || 0));
+                return `<span class="factor">${name}: ${score}%</span>`;
+            })
+            .join('');
+
+        return `<div class="match-factors">${factors}</div>`;
     }
 
     function renderWorkFormatBadge(workFormat, remote) {
@@ -713,6 +836,12 @@
             default:
                 return currency || '';
         }
+    }
+
+    function showError(message) {
+        document.getElementById('errorText').textContent = message;
+        hide('spinner');
+        show('errorBanner');
     }
 
     function safeUrl(url) {
