@@ -2,7 +2,13 @@ package com.jobassistant.controller;
 
 import com.jobassistant.dto.request.JobSearchRequest;
 import com.jobassistant.dto.result.JobSearchResult;
+import com.jobassistant.dto.result.ScoredJobSearchResult;
+import com.jobassistant.entity.CandidateProfile;
+import com.jobassistant.entity.User;
 import com.jobassistant.provider.JobSearchFacade;
+import com.jobassistant.service.CandidateProfileService;
+import com.jobassistant.service.VacancyRankingService;
+import com.jobassistant.utils.AuthUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -26,9 +32,12 @@ public class SearchController {
     private static final int MAX_PER_PAGE = 50;
 
     private final JobSearchFacade jobSearchFacade;
+    private final CandidateProfileService candidateProfileService;
+    private final VacancyRankingService vacancyRankingService;
+    private final AuthUtils authUtils;
 
     @GetMapping("/search")
-    public ResponseEntity<Map<String, List<JobSearchResult>>> search(
+    public ResponseEntity<List<ScoredJobSearchResult>> search(
             @RequestParam(value = "query", required = false) String query,
             @RequestParam(value = "location", required = false) String location,
             @RequestParam(value = "page", required = false, defaultValue = "0") int page,
@@ -37,23 +46,34 @@ public class SearchController {
         String normalizedQuery = normalize(query);
 
         if (normalizedQuery.isBlank()) {
-            return ResponseEntity.badRequest().body(new LinkedHashMap<>());
+            return ResponseEntity.badRequest().body(List.of());
         }
 
-        JobSearchRequest request = JobSearchRequest.builder()
-                .query(normalizedQuery)
-                .location(normalize(location))
-                .page(normalizePage(page))
-                .perPage(normalizePerPage(perPage))
-                .build();
-
         try {
-            Map<String, List<JobSearchResult>> results = jobSearchFacade.searchAll(request);
-            return ResponseEntity.ok(results);
+            User currentUser = authUtils.getCurrentUser();
+            CandidateProfile profile = candidateProfileService.getOrCreateProfile(currentUser);
+
+            if (!candidateProfileService.isProfileFilled(profile)) {
+                return ResponseEntity.badRequest().body(List.of());
+            }
+
+            JobSearchRequest request = JobSearchRequest.builder()
+                    .query(normalizedQuery)
+                    .location(normalize(location))
+                    .page(normalizePage(page))
+                    .perPage(normalizePerPage(perPage))
+                    .build();
+
+            Map<String, List<JobSearchResult>> rawResults = jobSearchFacade.searchAll(request);
+
+            List<ScoredJobSearchResult> rankedResults =
+                    vacancyRankingService.rank(rawResults, profile);
+
+            return ResponseEntity.ok(rankedResults);
 
         } catch (Exception e) {
             log.error("Ошибка поиска вакансий: {}", e.getMessage(), e);
-            return ResponseEntity.internalServerError().body(new LinkedHashMap<>());
+            return ResponseEntity.internalServerError().body(List.of());
         }
     }
 
