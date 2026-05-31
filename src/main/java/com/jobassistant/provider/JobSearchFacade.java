@@ -4,11 +4,15 @@ import com.jobassistant.dto.request.JobSearchRequest;
 import com.jobassistant.dto.result.JobSearchResult;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 
+import java.util.AbstractMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
 
 @Service
@@ -18,110 +22,92 @@ public class JobSearchFacade {
 
     private final List<JobSearchProvider> providers;
 
+    @Qualifier("jobSearchExecutor")
+    private final Executor jobSearchExecutor;
+
     public Map<String, List<JobSearchResult>> searchAll(JobSearchRequest request) {
-        Map<String, List<JobSearchResult>> results = new LinkedHashMap<>();
+        log.info(
+                "Запуск поиска вакансий: query={}, location={}, page={}, perPage={}, providers={}",
+                request.query(),
+                request.location(),
+                request.page(),
+                request.perPage(),
+                providers.size()
+        );
 
-        validateRequest(request);
+        List<CompletableFuture<Map.Entry<String, List<JobSearchResult>>>> futures = providers.stream()
+                .map(provider -> CompletableFuture.supplyAsync(
+                        () -> searchSafely(provider, request),
+                        jobSearchExecutor
+                ))
+                .toList();
 
-        for (JobSearchProvider provider : providers) {
-            String providerName = provider.getProviderName();
+        Map<String, List<JobSearchResult>> results = futures.stream()
+                .map(CompletableFuture::join)
+                .collect(Collectors.toMap(
+                        Map.Entry::getKey,
+                        Map.Entry::getValue,
+                        (first, second) -> first,
+                        LinkedHashMap::new
+                ));
 
-            try {
-                log.info("Поиск вакансий через провайдера {}...", providerName);
+        int total = results.values()
+                .stream()
+                .mapToInt(List::size)
+                .sum();
 
-                List<JobSearchResult> found = provider.search(request);
-
-                if (found == null) {
-                    found = List.of();
-                }
-
-                results.put(providerName, found);
-
-                log.info("{}: найдено {} вакансий", providerName, found.size());
-
-            } catch (Exception e) {
-                log.error("Ошибка поиска через провайдера {}: {}", providerName, e.getMessage(), e);
-
-                results.put(providerName, List.of());
-            }
-        }
+        log.info("Поиск завершён. Всего найдено вакансий: {}", total);
 
         return results;
     }
 
     public List<JobSearchResult> searchByProvider(String providerName, JobSearchRequest request) {
-        validateRequest(request);
-
-        JobSearchProvider provider = findProviderByName(providerName);
-
-        try {
-            log.info("Поиск вакансий через провайдера {}...", provider.getProviderName());
-
-            List<JobSearchResult> found = provider.search(request);
-
-            if (found == null) {
-                return List.of();
-            }
-
-            log.info("{}: найдено {} вакансий", provider.getProviderName(), found.size());
-
-            return found;
-
-        } catch (Exception e) {
-            log.error("Ошибка поиска через провайдера {}: {}", provider.getProviderName(), e.getMessage(), e);
-            return List.of();
-        }
-    }
-
-    public List<String> getProviders() {
         return providers.stream()
-                .map(JobSearchProvider::getProviderName)
-                .collect(Collectors.toList());
+                .filter(provider -> provider.getProviderName().equalsIgnoreCase(providerName))
+                .findFirst()
+                .map(provider -> searchSafely(provider, request).getValue())
+                .orElseThrow(() -> new RuntimeException("Провайдер не найден: " + providerName));
     }
 
     public List<String> getAvailableProviders() {
         return providers.stream()
-                .filter(this::safeIsAvailable)
                 .map(JobSearchProvider::getProviderName)
-                .collect(Collectors.toList());
-    }
-
-    public List<JobSearchResult> searchAllAsList(JobSearchRequest request) {
-        return searchAll(request).values().stream()
-                .flatMap(List::stream)
                 .toList();
     }
 
-    private JobSearchProvider findProviderByName(String providerName) {
-        if (providerName == null || providerName.isBlank()) {
-            throw new IllegalArgumentException("Название провайдера не должно быть пустым");
-        }
+    private Map.Entry<String, List<JobSearchResult>> searchSafely(JobSearchProvider provider,
+                                                                  JobSearchRequest request) {
+        String providerName = provider.getProviderName();
+        long startedAt = System.currentTimeMillis();
 
-        return providers.stream()
-                .filter(provider -> provider.getProviderName().equalsIgnoreCase(providerName.trim()))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("Провайдер не найден: " + providerName));
-    }
-
-    private boolean safeIsAvailable(JobSearchProvider provider) {
         try {
-            return provider.isAvailable();
-        } catch (Exception e) {
-            log.warn("Не удалось проверить доступность провайдера {}: {}",
-                    provider.getProviderName(),
-                    e.getMessage()
+            log.info("Поиск через {} начат", providerName);
+
+            List<JobSearchResult> results = provider.search(request);
+
+            long duration = System.currentTimeMillis() - startedAt;
+
+            log.info(
+                    "{}: найдено {} вакансий за {} мс",
+                    providerName,
+                    results.size(),
+                    duration
             );
-            return false;
-        }
-    }
 
-    private void validateRequest(JobSearchRequest request) {
-        if (request == null) {
-            throw new IllegalArgumentException("Параметры поиска не должны быть null");
-        }
+            return new AbstractMap.SimpleEntry<>(providerName, results);
 
-        if (request.query() == null || request.query().isBlank()) {
-            throw new IllegalArgumentException("Поисковый запрос не должен быть пустым");
+        } catch (Exception e) {
+            long duration = System.currentTimeMillis() - startedAt;
+
+            log.error(
+                    "Ошибка поиска через {} за {} мс: {}",
+                    providerName,
+                    duration,
+                    e.getMessage(),
+                    e
+            );
+
+            return new AbstractMap.SimpleEntry<>(providerName, List.of());
         }
     }
 }
