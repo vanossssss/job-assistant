@@ -427,6 +427,22 @@
             color: #374151;
         }
 
+        .btn-save {
+            padding: 8px 14px;
+            border: none;
+            border-radius: 8px;
+            font-size: 13px;
+            color: white;
+            text-decoration: none;
+            background: #4F46E5;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .btn-save:hover {
+            background: #4338CA;
+        }
+
         .empty {
             text-align: center;
             padding: 60px 20px;
@@ -568,6 +584,8 @@
 </div>
 
 <script>
+    let currentItems = [];
+
     async function searchVacancies() {
         const queryInput = document.getElementById('queryInput');
         const locationInput = document.getElementById('locationInput');
@@ -621,7 +639,9 @@
             }
 
             document.getElementById('resultsCount').textContent = items.length;
-            document.getElementById('vacancyList').innerHTML = items.map(renderCard).join('');
+            currentItems = items;
+            document.getElementById('vacancyList').innerHTML =
+                items.map((item, index) => renderCard(item, index)).join('');
 
             show('resultsSection');
 
@@ -651,7 +671,7 @@
         return items;
     }
 
-    function renderCard(item) {
+    function renderCard(item, index) {
         const v = item.vacancy || item;
         const match = item.match || null;
 
@@ -705,9 +725,44 @@
                        class="btn-open">
                         Открыть на ${source} ↗
                     </a>
+
+                    <button type="button"
+                            class="btn-save"
+                            onclick="saveVacancy(${index})">
+                        Сохранить
+                    </button>
                 </div>
             </article>
         `;
+    }
+
+
+    async function saveVacancy(index) {
+        const item = currentItems[index];
+
+        if (!item) {
+            return;
+        }
+
+        try {
+            const response = await fetch('/api/vacancies', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(item)
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
+
+            alert('Вакансия сохранена');
+
+        } catch (error) {
+            console.error(error);
+            alert('Не удалось сохранить вакансию');
+        }
     }
 
     function renderMatchBadge(match) {
