@@ -22,12 +22,15 @@ public class HybridVacancyMatcher {
         MatchResult ruleResult = ruleBasedVacancyMatcher.match(vacancy, profile);
         double textScore = tfidfMatcher.score(vacancy, profile);
 
+        double textCorrection = calculateTextCorrection(ruleResult.score(), textScore);
+        double finalScore = round(clamp(ruleResult.score() + textCorrection));
+
         List<MatchFactor> factors = new ArrayList<>();
 
         factors.add(new MatchFactor(
                 "Формальная оценка",
                 ruleResult.score(),
-                "Оценка по навыкам, зарплате, опыту, формату работы, локации и актуальности."
+                "Оценка по должности, навыкам, зарплате, опыту, формату работы и локации."
         ));
 
         factors.add(new MatchFactor(
@@ -36,18 +39,13 @@ public class HybridVacancyMatcher {
                 "Оценка текстовой близости вакансии к профилю кандидата."
         ));
 
-        double textCorrection = calculateTextCorrection(textScore);
-        double finalScore = ruleResult.score() + textCorrection;
-
         factors.add(new MatchFactor(
                 "Текстовая корректировка",
                 round(textCorrection),
-                "TF-IDF используется как небольшая корректировка к основной оценке."
+                "TF-IDF используется как вспомогательная корректировка к основной оценке."
         ));
 
         factors.addAll(ruleResult.factors());
-
-        finalScore = round(clamp(finalScore));
 
         return new MatchResult(
                 "Hybrid scoring",
@@ -57,12 +55,17 @@ public class HybridVacancyMatcher {
         );
     }
 
-    private double calculateTextCorrection(double textScore) {
-        if (textScore >= 80) return 5;
-        if (textScore >= 65) return 3;
-        if (textScore >= 45) return 0;
-        if (textScore >= 30) return -2;
-        return -5;
+    private double calculateTextCorrection(double ruleScore, double textScore) {
+        if (textScore >= 80) return 6;
+        if (textScore >= 65) return 4;
+        if (textScore >= 45) return 1;
+        if (textScore >= 30) return 0;
+
+        if (ruleScore >= 80) {
+            return 0;
+        }
+
+        return -3;
     }
 
     private String resolveCategory(double score) {

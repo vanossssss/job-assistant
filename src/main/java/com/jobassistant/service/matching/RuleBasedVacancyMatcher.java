@@ -12,9 +12,10 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
+import java.util.Set;
 
 @Component
 public class RuleBasedVacancyMatcher implements VacancyMatcher {
@@ -26,34 +27,45 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
 
     @Override
     public MatchResult match(JobSearchResult vacancy, CandidateProfile profile) {
+        List<WeightedScore> scores = new ArrayList<>();
         List<MatchFactor> factors = new ArrayList<>();
 
-        double skillsScore = calculateSkillsScore(vacancy, profile);
-        double salaryScore = calculateSalaryScore(vacancy, profile);
-        double formatScore = calculateWorkFormatScore(vacancy, profile);
-        double locationScore = calculateLocationScore(vacancy, profile);
-        double experienceScore = calculateExperienceScore(vacancy, profile);
-        double freshnessScore = calculateFreshnessScore(vacancy);
-        double exclusionScore = calculateExclusionScore(vacancy, profile);
+        Double positionScore = calculatePositionScore(vacancy, profile);
+        Double skillsScore = calculateSkillsScore(vacancy, profile);
+        Double salaryScore = calculateSalaryScore(vacancy, profile);
+        Double formatScore = calculateWorkFormatScore(vacancy, profile);
+        Double locationScore = calculateLocationScore(vacancy, profile);
+        Double experienceScore = calculateExperienceScore(vacancy, profile);
+        Double freshnessScore = calculateFreshnessScore(vacancy);
+        Double exclusionScore = calculateExclusionScore(vacancy, profile);
 
-        factors.add(new MatchFactor("Навыки", round(skillsScore), "Совпадение обязательных и дополнительных навыков."));
-        factors.add(new MatchFactor("Зарплата", round(salaryScore), "Соответствие зарплатным ожиданиям."));
-        factors.add(new MatchFactor("Формат работы", round(formatScore), "Соответствие формата работы предпочтениям."));
-        factors.add(new MatchFactor("Локация", round(locationScore), "Соответствие города или удалённого формата."));
-        factors.add(new MatchFactor("Опыт", round(experienceScore), "Соответствие требуемого опыта уровню кандидата."));
-        factors.add(new MatchFactor("Актуальность", round(freshnessScore), "Оценка по дате публикации вакансии."));
-        factors.add(new MatchFactor("Исключающие слова", round(exclusionScore), "Проверка нежелательных ключевых слов."));
+        add(scores, factors, "Должность", positionScore, 0.20,
+                "Совпадение названия вакансии с желаемой должностью.");
 
-        double score =
-                0.35 * skillsScore +
-                        0.15 * salaryScore +
-                        0.15 * formatScore +
-                        0.10 * locationScore +
-                        0.10 * experienceScore +
-                        0.05 * freshnessScore +
-                        0.10 * exclusionScore;
+        add(scores, factors, "Навыки", skillsScore, 0.45,
+                "Совпадение обязательных и дополнительных навыков.");
 
-        if (exclusionScore == 0) {
+        add(scores, factors, "Зарплата", salaryScore, 0.12,
+                "Соответствие зарплатным ожиданиям.");
+
+        add(scores, factors, "Формат работы", formatScore, 0.10,
+                "Соответствие формата работы предпочтениям кандидата.");
+
+        add(scores, factors, "Локация", locationScore, 0.06,
+                "Соответствие города или удалённого формата.");
+
+        add(scores, factors, "Опыт", experienceScore, 0.10,
+                "Соответствие требуемого опыта уровню кандидата.");
+
+        add(scores, factors, "Актуальность", freshnessScore, 0.04,
+                "Оценка по дате публикации вакансии.");
+
+        add(scores, factors, "Исключающие слова", exclusionScore, 0.15,
+                "Проверка нежелательных ключевых слов.");
+
+        double score = calculateWeightedAverage(scores);
+
+        if (exclusionScore != null && exclusionScore == 0) {
             score = Math.min(score, 35);
         }
 
@@ -67,33 +79,90 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
         );
     }
 
-    private double calculateSkillsScore(JobSearchResult vacancy, CandidateProfile profile) {
-        String vacancyText = buildVacancyText(vacancy);
+    private void add(List<WeightedScore> scores,
+                     List<MatchFactor> factors,
+                     String name,
+                     Double score,
+                     double weight,
+                     String description) {
+        if (score == null) {
+            return;
+        }
 
-        double requiredScore = calculateKeywordCoverage(vacancyText, profile.getRequiredSkills());
-        double optionalScore = calculateKeywordCoverage(vacancyText, profile.getOptionalSkills());
+        scores.add(new WeightedScore(score, weight));
+        factors.add(new MatchFactor(name, round(score), description));
+    }
 
-        boolean hasRequired = profile.getRequiredSkills() != null && !profile.getRequiredSkills().isEmpty();
-        boolean hasOptional = profile.getOptionalSkills() != null && !profile.getOptionalSkills().isEmpty();
-
-        if (!hasRequired && !hasOptional) {
+    private double calculateWeightedAverage(List<WeightedScore> scores) {
+        if (scores.isEmpty()) {
             return 50;
         }
 
-        if (!hasOptional) {
+        double weightedSum = 0;
+        double totalWeight = 0;
+
+        for (WeightedScore score : scores) {
+            weightedSum += score.score() * score.weight();
+            totalWeight += score.weight();
+        }
+
+        if (totalWeight == 0) {
+            return 50;
+        }
+
+        return weightedSum / totalWeight;
+    }
+
+    private Double calculatePositionScore(JobSearchResult vacancy, CandidateProfile profile) {
+        if (profile.getDesiredPosition() == null || profile.getDesiredPosition().isBlank()) {
+            return null;
+        }
+
+        String vacancyText = String.join(" ",
+                nullToEmpty(vacancy.position()),
+                nullToEmpty(vacancy.requirements()),
+                nullToEmpty(vacancy.description())
+        );
+
+        List<String> desiredTokens = tokenize(profile.getDesiredPosition());
+
+        if (desiredTokens.isEmpty()) {
+            return null;
+        }
+
+        Set<String> vacancyTokens = new HashSet<>(tokenize(vacancyText));
+
+        long matched = desiredTokens.stream()
+                .filter(vacancyTokens::contains)
+                .count();
+
+        return 100.0 * matched / desiredTokens.size();
+    }
+
+    private Double calculateSkillsScore(JobSearchResult vacancy, CandidateProfile profile) {
+        String vacancyText = buildVacancyText(vacancy);
+
+        Double requiredScore = calculateKeywordCoverage(vacancyText, profile.getRequiredSkills());
+        Double optionalScore = calculateKeywordCoverage(vacancyText, profile.getOptionalSkills());
+
+        if (requiredScore == null && optionalScore == null) {
+            return null;
+        }
+
+        if (requiredScore != null && optionalScore != null) {
+            return 0.80 * requiredScore + 0.20 * optionalScore;
+        }
+
+        if (requiredScore != null) {
             return requiredScore;
         }
 
-        if (!hasRequired) {
-            return optionalScore;
-        }
-
-        return 0.75 * requiredScore + 0.25 * optionalScore;
+        return optionalScore;
     }
 
-    private double calculateKeywordCoverage(String text, List<String> keywords) {
+    private Double calculateKeywordCoverage(String text, List<String> keywords) {
         if (keywords == null || keywords.isEmpty()) {
-            return 50;
+            return null;
         }
 
         long matched = keywords.stream()
@@ -103,125 +172,133 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
         return 100.0 * matched / keywords.size();
     }
 
-    private double calculateSalaryScore(JobSearchResult vacancy, CandidateProfile profile) {
+    private Double calculateSalaryScore(JobSearchResult vacancy, CandidateProfile profile) {
         BigDecimal expectedSalary = profile.getExpectedSalary();
 
         if (expectedSalary == null) {
-            return 50;
+            return null;
         }
 
         if (vacancy.salaryFrom() == null && vacancy.salaryTo() == null) {
-            return profile.isSalaryRequired() ? 0 : 50;
+            return profile.isSalaryRequired() ? 0.0 : null;
         }
 
         if (vacancy.salaryFrom() != null
                 && vacancy.salaryFrom().compareTo(expectedSalary) >= 0) {
-            return 100;
+            return 100.0;
         }
 
         if (vacancy.salaryTo() != null
                 && vacancy.salaryTo().compareTo(expectedSalary) >= 0) {
-            return 90;
+            return 90.0;
         }
 
         BigDecimal minimumAcceptable = expectedSalary.multiply(BigDecimal.valueOf(0.8));
 
         if (vacancy.salaryTo() != null
                 && vacancy.salaryTo().compareTo(minimumAcceptable) >= 0) {
-            return 60;
+            return 60.0;
         }
 
-        return 25;
+        return 25.0;
     }
 
-    private double calculateWorkFormatScore(JobSearchResult vacancy, CandidateProfile profile) {
+    private Double calculateWorkFormatScore(JobSearchResult vacancy, CandidateProfile profile) {
         WorkFormat preferred = profile.getPreferredWorkFormat();
         WorkFormat actual = resolveVacancyWorkFormat(vacancy);
 
-        if (preferred == null || preferred == WorkFormat.UNKNOWN) {
-            return 50;
+        if ((preferred == null || preferred == WorkFormat.UNKNOWN) && !profile.isRemoteRequired()) {
+            return null;
         }
 
-        if (profile.isRemoteRequired() && actual != WorkFormat.REMOTE) {
-            return 0;
+        if (actual == WorkFormat.UNKNOWN && !profile.isRemoteRequired()) {
+            return null;
+        }
+
+        if (profile.isRemoteRequired()) {
+            return actual == WorkFormat.REMOTE ? 100.0 : 0.0;
         }
 
         if (actual == preferred) {
-            return 100;
+            return 100.0;
         }
 
         if (preferred == WorkFormat.REMOTE && actual == WorkFormat.HYBRID) {
-            return 70;
+            return 70.0;
         }
 
-        if (actual == WorkFormat.UNKNOWN) {
-            return 50;
+        if (preferred == WorkFormat.HYBRID && actual == WorkFormat.REMOTE) {
+            return 85.0;
         }
 
-        return 35;
+        return 35.0;
     }
 
-    private double calculateLocationScore(JobSearchResult vacancy, CandidateProfile profile) {
-        WorkFormat workFormat = resolveVacancyWorkFormat(vacancy);
-
-        if (workFormat == WorkFormat.REMOTE) {
-            return 100;
+    private Double calculateLocationScore(JobSearchResult vacancy, CandidateProfile profile) {
+        if (profile.getLocation() == null || profile.getLocation().isBlank()) {
+            return null;
         }
 
-        if (profile.getLocation() == null || profile.getLocation().isBlank()) {
-            return 50;
+        WorkFormat workFormat = resolveVacancyWorkFormat(vacancy);
+
+        if (workFormat == WorkFormat.REMOTE || vacancy.remote()) {
+            return 100.0;
+        }
+
+        if (vacancy.location() == null || vacancy.location().isBlank()) {
+            return null;
         }
 
         if (containsTerm(vacancy.location(), profile.getLocation())) {
-            return 100;
+            return 100.0;
         }
 
         if (workFormat == WorkFormat.HYBRID) {
-            return 60;
+            return 60.0;
         }
 
-        return 30;
+        return 30.0;
     }
 
-    private double calculateExperienceScore(JobSearchResult vacancy, CandidateProfile profile) {
+    private Double calculateExperienceScore(JobSearchResult vacancy, CandidateProfile profile) {
         int profileLevel = levelToNumber(profile.getLevel());
         int vacancyLevel = vacancyLevelToNumber(vacancy);
 
         if (profileLevel < 0 || vacancyLevel < 0) {
-            return 50;
+            return null;
         }
 
         if (profileLevel >= vacancyLevel) {
-            return 100;
+            return 100.0;
         }
 
         if (profileLevel + 1 == vacancyLevel) {
-            return 60;
+            return 60.0;
         }
 
-        return 20;
+        return 20.0;
     }
 
-    private double calculateFreshnessScore(JobSearchResult vacancy) {
+    private Double calculateFreshnessScore(JobSearchResult vacancy) {
         OffsetDateTime publishedAt = vacancy.publishedAt();
 
         if (publishedAt == null) {
-            return 50;
+            return null;
         }
 
         long days = ChronoUnit.DAYS.between(publishedAt, LocalDate.now());
 
-        if (days <= 3) return 100;
-        if (days <= 7) return 80;
-        if (days <= 14) return 60;
-        if (days <= 30) return 35;
+        if (days <= 3) return 100.0;
+        if (days <= 7) return 80.0;
+        if (days <= 14) return 60.0;
+        if (days <= 30) return 35.0;
 
-        return 10;
+        return 10.0;
     }
 
-    private double calculateExclusionScore(JobSearchResult vacancy, CandidateProfile profile) {
+    private Double calculateExclusionScore(JobSearchResult vacancy, CandidateProfile profile) {
         if (profile.getExcludedKeywords() == null || profile.getExcludedKeywords().isEmpty()) {
-            return 100;
+            return null;
         }
 
         String text = buildVacancyText(vacancy);
@@ -229,7 +306,7 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
         boolean hasExcluded = profile.getExcludedKeywords().stream()
                 .anyMatch(keyword -> containsTerm(text, keyword));
 
-        return hasExcluded ? 0 : 100;
+        return hasExcluded ? 0.0 : 100.0;
     }
 
     private WorkFormat resolveVacancyWorkFormat(JobSearchResult vacancy) {
@@ -264,6 +341,8 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
                 nullToEmpty(vacancy.description())
         ));
 
+        if (text.isBlank()) return -1;
+
         if (text.contains("нет опыта") || text.contains("intern") || text.contains("стаж")) return 0;
         if (text.contains("junior") || text.contains("джун") || text.contains("1-3") || text.contains("1–3")) return 1;
         if (text.contains("middle") || text.contains("мидл") || text.contains("3-6") || text.contains("3–6")) return 2;
@@ -293,18 +372,51 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
             return false;
         }
 
-        String normalizedText = normalize(text);
-        String normalizedTerm = normalize(term);
+        List<String> termTokens = tokenize(term);
 
-        if (normalizedTerm.length() <= 2) {
-            return normalizedText.contains(normalizedTerm);
+        if (termTokens.isEmpty()) {
+            return false;
         }
 
-        String regex = "(?iu)(^|[^\\p{L}\\p{N}+#.])"
-                + Pattern.quote(normalizedTerm)
-                + "([^\\p{L}\\p{N}+#.]|$)";
+        Set<String> textTokens = new HashSet<>(tokenize(text));
 
-        return Pattern.compile(regex).matcher(normalizedText).find();
+        if (termTokens.size() == 1) {
+            return textTokens.contains(termTokens.get(0));
+        }
+
+        return textTokens.containsAll(termTokens)
+                || compact(text).contains(compact(term));
+    }
+
+    private List<String> tokenize(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+
+        return normalize(value)
+                .replace("c#", "csharp")
+                .replace("c++", "cplusplus")
+                .replace(".net", "dotnet")
+                .replaceAll("[^\\p{L}\\p{N}+#]+", " ")
+                .trim()
+                .split("\\s+").length == 1
+                ? List.of(normalize(value)
+                .replace("c#", "csharp")
+                .replace("c++", "cplusplus")
+                .replace(".net", "dotnet")
+                .replaceAll("[^\\p{L}\\p{N}+#]+", " ")
+                .trim())
+                : List.of(normalize(value)
+                .replace("c#", "csharp")
+                .replace("c++", "cplusplus")
+                .replace(".net", "dotnet")
+                .replaceAll("[^\\p{L}\\p{N}+#]+", " ")
+                .trim()
+                .split("\\s+"));
+    }
+
+    private String compact(String value) {
+        return normalize(value).replaceAll("[^\\p{L}\\p{N}+#]+", "");
     }
 
     private String resolveCategory(double score) {
@@ -323,10 +435,15 @@ public class RuleBasedVacancyMatcher implements VacancyMatcher {
     }
 
     private String normalize(String value) {
-        return value == null ? "" : value.toLowerCase(Locale.ROOT).trim();
+        return value == null
+                ? ""
+                : value.toLowerCase(Locale.ROOT).replace('ё', 'е').trim();
     }
 
     private String nullToEmpty(String value) {
         return value == null ? "" : value;
+    }
+
+    private record WeightedScore(double score, double weight) {
     }
 }
