@@ -16,6 +16,8 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class VacancyRankingService {
 
+    private static final int MAX_VACANCIES_FOR_RANKING = 50;
+
     private final HybridVacancyMatcher hybridVacancyMatcher;
 
     public List<ScoredJobSearchResult> rank(
@@ -25,7 +27,12 @@ public class VacancyRankingService {
         List<JobSearchResult> vacancies = groupedVacancies.values()
                 .stream()
                 .flatMap(List::stream)
+                .limit(MAX_VACANCIES_FOR_RANKING)
                 .toList();
+
+        if (vacancies.isEmpty()) {
+            return List.of();
+        }
 
         FieldWeightedTfidfMatcher tfidfMatcher =
                 new FieldWeightedTfidfMatcher(vacancies, profile);
